@@ -12,6 +12,10 @@ use crate::config::{
 };
 use crate::game_mode::{format_elapsed_compact, format_elapsed_hms, GameModeController};
 use crate::monitor::SystemStats;
+use crate::tray::{
+    ensure_overlay_hidden_from_taskbar, TrayAction, TrayController, TRAY_FLAG_AFK,
+    TRAY_FLAG_BOOST, TRAY_FLAG_LOCKED, TRAY_FLAG_MINI, TRAY_FLAG_VISIBLE,
+};
 
 const REPAINT_INTERVAL: Duration = Duration::from_secs(1);
 const REPAINT_INTERVAL_AFK_LOCKED: Duration = Duration::from_secs(5);
@@ -45,19 +49,25 @@ pub struct OverlayApp {
     /// `true` = Locked Mode (click-through enabled, controls hidden).
     /// `false` = Interactive Mode (editable, draggable, resizable).
     is_locked: bool,
+    is_visible: bool,
     hotkey_rx: mpsc::Receiver<HotkeyAction>,
+    tray: TrayController,
+    tray_rx: mpsc::Receiver<TrayAction>,
     config_dirty: bool,
     last_dirty_at: Option<Instant>,
     hotkey_status: Option<String>,
 }
 
 impl OverlayApp {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         stats: Arc<Mutex<SystemStats>>,
         poll_interval_secs: Arc<AtomicU64>,
         mut config: OverlayConfig,
         hotkey_rx: mpsc::Receiver<HotkeyAction>,
+        tray: TrayController,
+        tray_rx: mpsc::Receiver<TrayAction>,
         hotkey_status: Option<String>,
     ) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
@@ -84,10 +94,79 @@ impl OverlayApp {
             settings_tab: SettingsTab::Boost,
             config,
             is_locked: false,
+            is_visible: true,
             hotkey_rx,
+            tray,
+            tray_rx,
             config_dirty: false,
             last_dirty_at: None,
             hotkey_status,
+        }
+    }
+
+    fn sync_tray_state(&self) {
+        let mut flags = 0u8;
+        if self.is_visible {
+            flags |= TRAY_FLAG_VISIBLE;
+        }
+        if self.is_locked {
+            flags |= TRAY_FLAG_LOCKED;
+        }
+        if self.config.mini_mode {
+            flags |= TRAY_FLAG_MINI;
+        }
+        if self.game_mode.is_boost_active() {
+            flags |= TRAY_FLAG_BOOST;
+        } else if self.game_mode.is_afk_active() {
+            flags |= TRAY_FLAG_AFK;
+        }
+        self.tray.update_state(flags);
+    }
+
+    fn set_visible(&mut self, ctx: &egui::Context, visible: bool) {
+        self.is_visible = visible;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(visible));
+        if visible && !self.is_locked {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        self.sync_tray_state();
+        ctx.request_repaint();
+    }
+
+    fn exit_app(&mut self, ctx: &egui::Context) {
+        self.game_mode.deactivate();
+        self.sync_pending_power_restore();
+        self.flush_config_if_needed(true);
+        self.tray.shutdown();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    fn process_tray_actions(&mut self, ctx: &egui::Context) {
+        while let Ok(action) = self.tray_rx.try_recv() {
+            match action {
+                TrayAction::ToggleVisible => {
+                    self.set_visible(ctx, !self.is_visible);
+                }
+                TrayAction::ShowAndUnlock => {
+                    self.set_visible(ctx, true);
+                    self.set_locked_internal(ctx, false, true);
+                }
+                TrayAction::ToggleLock => {
+                    self.set_locked_internal(ctx, !self.is_locked, true);
+                }
+                TrayAction::ToggleMini => {
+                    self.toggle_mini_mode(ctx);
+                }
+                TrayAction::ToggleGameMode => {
+                    self.toggle_game_mode(ctx);
+                }
+                TrayAction::ToggleAfkMode => {
+                    self.toggle_afk_mode(ctx);
+                }
+                TrayAction::Exit => {
+                    self.exit_app(ctx);
+                }
+            }
         }
     }
 
@@ -133,6 +212,7 @@ impl OverlayApp {
         if active && self.config.game_mode.auto_lock_on_boost && !self.is_locked {
             self.set_locked_internal(ctx, true, false);
         }
+        self.sync_tray_state();
         ctx.request_repaint();
     }
 
@@ -141,6 +221,7 @@ impl OverlayApp {
         self.game_mode
             .toggle_afk(&self.config.afk_mode, &self.config.game_mode.custom_bg_apps);
         self.sync_pending_power_restore();
+        self.sync_tray_state();
         ctx.request_repaint();
     }
 
@@ -180,6 +261,7 @@ impl OverlayApp {
         if self.is_locked {
             self.flush_config_if_needed(true);
         }
+        self.sync_tray_state();
         ctx.request_repaint();
     }
 
@@ -198,11 +280,15 @@ impl OverlayApp {
         self.config.save();
         self.config_dirty = false;
         self.last_dirty_at = None;
+        self.sync_tray_state();
         ctx.request_repaint();
     }
 
     /// Tracks window position and Full Mode size so they are persisted in `overlay_config.json`.
     fn sync_window_geometry(&mut self, ctx: &egui::Context) {
+        if !self.is_visible {
+            return;
+        }
         let (outer_rect, inner_rect) =
             ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
 
@@ -480,11 +566,19 @@ impl OverlayApp {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("X").on_hover_text("Close overlay").clicked() {
-                        self.game_mode.deactivate();
-                        self.sync_pending_power_restore();
-                        self.flush_config_if_needed(true);
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    if ui
+                        .small_button("X")
+                        .on_hover_text("ปิดโปรแกรมทั้งหมด")
+                        .clicked()
+                    {
+                        self.exit_app(ui.ctx());
+                    }
+                    if ui
+                        .small_button("_")
+                        .on_hover_text("ซ่อนลงถาดไอคอนมุมขวาล่าง (ระบบยังรันอยู่)")
+                        .clicked()
+                    {
+                        self.set_visible(ui.ctx(), false);
                     }
                     if ui
                         .small_button("Lock")
@@ -947,16 +1041,21 @@ impl eframe::App for OverlayApp {
         egui::Color32::TRANSPARENT.to_normalized_gamma_f32()
     }
 
-    /// Non-visual per-frame logic: poll hotkeys, track foreground, sync geometry, debounce auto-save, schedule repaint.
+    /// Non-visual per-frame logic: poll hotkeys/tray, hide from taskbar, track foreground,
+    /// sync geometry, debounce auto-save, schedule repaint.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_hotkeys(ctx);
+        self.process_tray_actions(ctx);
+        // Re-assert WS_EX_TOOLWINDOW (cheap cached HWND check) because winit re-applies
+        // WS_EX_APPWINDOW whenever window flags change (e.g. startup, MousePassthrough, Show/Hide).
+        ensure_overlay_hidden_from_taskbar();
         self.game_mode.track_foreground_window();
         self.sync_window_geometry(ctx);
         self.flush_config_if_needed(false);
 
-        // Repaint at 5s in Locked AFK ultra-eco mode, otherwise 1s for zero FPS impact.
+        // Repaint at 5s in AFK ultra-eco when locked or hidden, otherwise 1s for zero FPS impact.
         let interval = if self.game_mode.is_afk_active()
-            && self.is_locked
+            && (self.is_locked || !self.is_visible)
             && self.config.afk_mode.ultra_eco_monitor
         {
             REPAINT_INTERVAL_AFK_LOCKED
@@ -1012,6 +1111,7 @@ impl eframe::App for OverlayApp {
         self.game_mode.deactivate();
         self.sync_pending_power_restore();
         self.flush_config_if_needed(true);
+        self.tray.shutdown();
     }
 }
 

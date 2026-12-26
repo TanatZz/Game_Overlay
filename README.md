@@ -10,6 +10,7 @@ External Game Overlay น้ำหนักเบาสำหรับ Windows 1
 
 ### หน้าต่าง Overlay และการแสดงผล
 - **Frameless, Transparent & Always-on-Top:** หน้าต่างไร้กรอบ พื้นหลังโปร่งแสง ลอยอยู่บนสุดเสมอ ปรับความโปร่งใส (`Opacity`), ตำแหน่ง และขนาดได้
+- **ซ่อนจาก Taskbar และอยู่ใน System Tray (ไอคอนที่ซ่อน):** ไม่แสดงแท็บบนแถบ Taskbar ด้านล่างและไม่รบกวน `Alt + Tab` แต่ยังคงทำงานอยู่ในถาดไอคอนมุมขวาล่าง พร้อมเมนูคลิกขวาควบคุมทุกโหมด และคลิกซ้ายเพื่อซ่อน/แสดงหน้าต่าง Overlay ได้ทันที
 - **รองรับภาษาไทยอัตโนมัติ:** โหลดฟอนต์ fallback จาก Windows (`tahoma.ttf` หรือ `LeelawUI.ttf`) เพื่อให้โน้ตภาษาไทยและเมนูแสดงผลชัดเจน
 - **Locked Mode & Interactive Mode (`Alt + O`):**
   - **Locked Mode (โหมดเล่นเกม):** เปิดใช้งาน Click-Through เมาส์จะคลิกทะลุไปยังตัวเกมด้านล่าง และซ่อนปุ่มควบคุมทั้งหมด
@@ -121,8 +122,14 @@ cargo clippy --all-targets -- -D warnings
   - **`AFK (Alt+A)`:** เลือกเปิด/ปิด Power Efficiency, เพดาน CPU (`30–95%`), ย่อหน้าต่างเกม, Throttle + Trim แอปเบื้องหลัง, กันเครื่องหลับ, ปิดหน้าจออัตโนมัติ (หน่วง `1.5s`) และ Ultra Eco Monitor 5s
 - **`Mini` / `Full`:** สลับโหมดหน้าต่างเล็ก/เต็ม (`Alt + M`)
 - **`Lock`:** เข้าสู่โหมดเล่นเกม Click-Through (`Alt + O`)
-- **`X`:** คืนค่า Windows ทั้งหมด บันทึกการตั้งค่า และปิดโปรแกรม
+- **`_`:** ซ่อนหน้าต่าง Overlay ลงถาดไอคอนมุมขวาล่าง (**ระบบ, Hotkey, Monitor, Boost และ AFK ยังทำงานอยู่**)
+- **`X`:** คืนค่า Windows ทั้งหมด ลบไอคอนออกจาก System Tray บันทึกการตั้งค่า และปิดโปรแกรม
 - **มุมขวาล่าง `◢`:** ลากเพื่อปรับขนาดหน้าต่างใน Full Mode
+
+### การใช้งานผ่าน System Tray (ไอคอนที่ซ่อนมุมขวาล่าง)
+
+- **คลิกซ้าย** ที่ไอคอน `Game Overlay` เพื่อซ่อน / แสดงหน้าต่าง Overlay
+- **คลิกขวา** เพื่อเปิดเมนูควบคุมทั้งหมด: ซ่อน/แสดงหน้าต่าง, เปิดโหมดแก้ไข (`Unlock`), `Alt+O` Lock, `Alt+M` Mini, `Alt+G` Boost, `Alt+A` AFK และออกจากโปรแกรม (`Exit`)
 
 ### ตัวอย่างการใช้งานจริง
 
@@ -153,6 +160,7 @@ Game_Overlay/
     ├── app.rs        # UI (Full / Mini Mode), แท็บตั้งค่า Boost/AFK, Click-Through และ Crash Recovery
     ├── config.rs     # โหลด/บันทึก overlay_config.json, ค่า Default และการตรวจสอบพิกัดหน้าจอ
     ├── monitor.rs    # Background thread ดึงค่า CPU/RAM/GPU (1s ปกติ / 3s Boost / 5s AFK)
+    ├── tray.rs       # System Tray icon (Hidden Icons), เมนูคลิกขวา และซ่อนจาก Taskbar
     └── game_mode.rs  # Game Boost & AFK engine, Allowlist/Denylist, RAII handle และคืนค่าอัตโนมัติ
 ```
 

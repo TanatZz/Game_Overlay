@@ -4,6 +4,7 @@ mod app;
 mod config;
 mod game_mode;
 mod monitor;
+mod tray;
 
 use std::sync::atomic::AtomicU64;
 use std::sync::{mpsc, Arc};
@@ -61,8 +62,9 @@ fn main() -> eframe::Result {
     let poll_interval_secs = Arc::new(AtomicU64::new(monitor::MONITOR_POLL_NORMAL_SECS));
     let stats = monitor::spawn_monitor(Arc::clone(&poll_interval_secs));
 
-    // Thread-safe channel carrying hotkey actions into the UI thread without blocking.
+    // Thread-safe channels carrying hotkey and system-tray actions into the UI thread.
     let (hotkey_tx, hotkey_rx) = mpsc::channel::<HotkeyAction>();
+    let (tray_tx, tray_rx) = mpsc::channel::<tray::TrayAction>();
 
     let initial_size = if config.mini_mode {
         MINI_SIZE
@@ -76,6 +78,7 @@ fn main() -> eframe::Result {
         .with_transparent(true)
         .with_always_on_top()
         .with_resizable(true)
+        .with_taskbar(false)
         .with_mouse_passthrough(false)
         // Small minimum size ensures Mini Mode can shrink cleanly without OS clamping.
         .with_min_inner_size([220.0, 28.0])
@@ -120,12 +123,26 @@ fn main() -> eframe::Result {
                 }
             }));
 
+            let initial_tray_flags = tray::TRAY_FLAG_VISIBLE
+                | if config.mini_mode {
+                    tray::TRAY_FLAG_MINI
+                } else {
+                    0
+                };
+            let tray = tray::TrayController::spawn(
+                tray_tx,
+                cc.egui_ctx.clone(),
+                initial_tray_flags,
+            );
+
             Ok(Box::new(OverlayApp::new(
                 cc,
                 stats,
                 poll_interval_secs,
                 config,
                 hotkey_rx,
+                tray,
+                tray_rx,
                 hotkey_status,
             )))
         }),
