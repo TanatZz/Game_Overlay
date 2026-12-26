@@ -1,0 +1,34 @@
+[package]
+name = "game_overlay"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight external Pure Rust game overlay with hardware monitor, notes, click-through, and Mini Mode"
+
+[dependencies]
+eframe = "0.38.1"
+sysinfo = "0.40.5"
+nvml-wrapper = "0.13.0"
+global-hotkey = "0.11.0"
+chrono = "0.4.46"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Media",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
